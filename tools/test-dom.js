@@ -416,6 +416,57 @@ check('rotate180 是对合：转两次回到原位', () => {
   assert.equal(rotate180(4 * 9 + 4), 5 * 9 + 4, '(4,4) 应转到 (4,5)');
 });
 
+/*
+ * 回归：执黑时"上一手"标记必须画在**翻转后**的位置。
+ *
+ * 用户反馈（原话）："为什么我用黑方的时候，AI 的行动轨迹是以我为红方标记的"。
+ * 根因是**双重翻转**：markLastMove 先把模型坐标 rotate180 成显示坐标，
+ * drawLastMove 又交给 positionOf()，而后者内部还会再转一次 →
+ * 整对框跑到镜像位置（实测偏了 600+px）。
+ *
+ * 正确约定：lastMove 只存**模型坐标**，翻转由 positionOf 统一做唯一一次。
+ */
+check('上一手标记：执黑时画在翻转后的位置（不能双重翻转）', () => {
+  for (const humanSide of ['red', 'black']) {
+    globalThis.window.innerWidth = 900;
+    globalThis.window.innerHeight = 1000;
+    const canvas = makeCanvas();
+    const view = new BoardView(canvas, { humanSide, factionCards: { red: {}, black: {} } });
+    view.resize();
+
+    // 对手（红方）从 (0,6) 走到 (0,5) —— 模型坐标
+    const from = 6 * 9 + 0;
+    const to = 5 * 9 + 0;
+    view.markLastMove(from, to, 1000);
+
+    assert.equal(view.lastMove.from, from, 'lastMove 必须存模型坐标，不能预先翻转');
+    assert.equal(view.lastMove.to, to, 'lastMove 必须存模型坐标，不能预先翻转');
+
+    // 画出来的位置必须等于 toDisplay(模型 id) 那一格
+    for (const [label, id] of [['起点', from], ['终点', to]]) {
+      const drawn = view.positionOf(id);
+      const shown = view.toDisplay(id);
+      const want = view.layout.pointAt(shown % 9, Math.floor(shown / 9));
+      const d = Math.hypot(drawn.px - want.px, drawn.py - want.py);
+      assert.ok(
+        d < 1,
+        `${humanSide} 执方：${label}画在 (${drawn.px.toFixed(0)},${drawn.py.toFixed(0)})，`
+        + `应为 (${want.px.toFixed(0)},${want.py.toFixed(0)})，偏了 ${d.toFixed(0)}px`,
+      );
+    }
+
+    // 翻转时，画出来的位置应当与不翻转时**不同**（否则说明根本没翻）
+    if (humanSide === 'black') {
+      const flipped = view.positionOf(from);
+      const unflippedPt = view.layout.pointAt(from % 9, Math.floor(from / 9));
+      assert.ok(
+        Math.hypot(flipped.px - unflippedPt.px, flipped.py - unflippedPt.py) > 1,
+        '执黑时标记必须落在翻转后的位置，不能停在模型坐标上',
+      );
+    }
+  }
+});
+
 check('贴边的将/帅倒下时会被挪到棋盘内侧', () => {
   const canvas = makeCanvas();
   const view = new BoardView(canvas, { humanSide: 'red', factionCards: { red: {}, black: {} } });

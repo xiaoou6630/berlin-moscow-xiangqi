@@ -509,7 +509,13 @@ export class BoardView {
 
   /**
    * 标记"上一手"：起点虚线框、终点实线框。
-   * 传入的是**模型坐标**的格子 id，这里转成显示坐标（执黑时整盘翻转）。
+   *
+   * ⚠️ 这里**只存模型坐标，绝不预先翻转**。
+   * 画的时候统一走 positionOf()，它内部会按当前是否翻转做唯一一次换算。
+   * 曾经在这里先 rotate180 再交给 positionOf（后者又转一次），
+   * 结果执黑时整对框画到了镜像位置（用户反馈："用黑方时 AI 的行动轨迹
+   * 是以我为红方标记的"）。
+   *
    * @param {number|null} from 起点（模型 id）
    * @param {number|null} to 终点（模型 id）
    * @param {number} [now] 时间戳，用于起点框淡出
@@ -519,12 +525,7 @@ export class BoardView {
       this.lastMove = null;
       return;
     }
-    const flip = this.isFlipped();
-    this.lastMove = {
-      from: flip ? rotate180(from) : from,
-      to: flip ? rotate180(to) : to,
-      t: now,
-    };
+    this.lastMove = { from, to, t: now };
   }
 
   /**
