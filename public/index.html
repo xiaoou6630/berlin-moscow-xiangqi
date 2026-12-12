@@ -138,8 +138,11 @@
     <div class="hud-right">
       <span class="turn-dot" id="turnDot"></span>
       <b id="turnText">红方走棋</b>
-      <button class="ghost small" id="undoBtn">悔棋</button>
-      <button class="ghost small" id="menuBtn">菜单</button>
+      <!-- 两个按钮包一层：窄屏下改成上下叠放，避免把文字挤成竖排 -->
+      <div class="hud-btns">
+        <button class="ghost small" id="undoBtn">悔棋</button>
+        <button class="ghost small" id="menuBtn">菜单</button>
+      </div>
     </div>
   </header>
 
