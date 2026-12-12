@@ -140,47 +140,95 @@ try {
   }
   await sleep(1200);
 
-  /* ---- A：困毙（红方无子可走）---- */
-  const A = await play([
-    '..g......',
-    '.........',
-    '.........',
-    '.........',
-    'r........',
-    '.........',
-    '.........',
-    'E........',
-    '.........',
-    'G........',
-  ], 0, 7);
-  await check('A. 困毙局面下：红方确实一步都走不了', () => {
-    if (A.targets !== 0) throw new Error(`可走点应为 0，实际 ${A.targets}`);
-  });
-  await check('A. 困毙后对局结束（over=true，不会卡住）', () => {
-    if (!A.over) throw new Error('over 仍为 false —— 这就是"卡死"');
-  });
-  await check('A. 给出结算面板（我输了）', () => {
-    if (!A.resultShown) throw new Error('结算面板没出现，玩家会以为卡死');
-  });
+  /*
+   * ⚠️ 这里以前测的是「困毙（无子可走）判负」。
+   * 规则改版后**困毙不再判负**（见 src/engine/rules.js 的 gameStatus），
+   * 唯一的终局条件是**老将被吃**。所以 A 段改成"红车吃黑将"。
+   *
+   * 注意：走子是**两步点击**（先选子、再点目标），所以不能复用只点一次的
+   * play()，这里单独写一个 playMove()。
+   */
+  const playMove = (rows, fromFile, fromRank, toFile, toRank, waitMs = 2000) => ev(`(async () => {
+    const k = window.__kards, v = k.state.view;
+    const CH = {
+      G: { type: 'general', side: 'red' }, g: { type: 'general', side: 'black' },
+      A: { type: 'advisor', side: 'red' }, a: { type: 'advisor', side: 'black' },
+      E: { type: 'elephant', side: 'red' }, e: { type: 'elephant', side: 'black' },
+      H: { type: 'horse', side: 'red' }, h: { type: 'horse', side: 'black' },
+      R: { type: 'chariot', side: 'red' }, r: { type: 'chariot', side: 'black' },
+      C: { type: 'cannon', side: 'red' }, c: { type: 'cannon', side: 'black' },
+      P: { type: 'pawn', side: 'red' }, p: { type: 'pawn', side: 'black' },
+    };
+    const rows = ${JSON.stringify(rows)};
+    const board = new Array(90).fill(null);
+    rows.forEach((row, r) => [...row].forEach((ch, f) => {
+      if (ch !== '.') board[r * 9 + f] = { ...CH[ch] };
+    }));
+    k.state.game.state.board = board;
+    k.state.game.state.turn = 'red';
+    k.state.game.history = [];
+    k.state.game.lastMove = null;
+    k.state.aiThinking = false;
+    k.state.over = false;
+    v.selected = null;
+    v.targets = new Set();
+    k.refreshView({ animate: false });
+    await new Promise((z) => setTimeout(z, 250));
 
-  /* ---- B：将死 ---- */
-  const B = await play([
+    const c = document.getElementById('board');
+    const rect = c.getBoundingClientRect();
+    const fire = (file, rank) => {
+      const p = v.positionOf(rank * 9 + file);
+      c.dispatchEvent(new PointerEvent('pointerdown', {
+        clientX: rect.left + (p.px / v.layout.width) * rect.width,
+        clientY: rect.top + (p.py / v.layout.height) * rect.height,
+        bubbles: true, pointerType: 'mouse' }));
+    };
+
+    fire(${fromFile}, ${fromRank});          // 选中
+    await new Promise((z) => setTimeout(z, 120));
+    fire(${toFile}, ${toRank});              // 落子
+    await new Promise((z) => setTimeout(z, ${waitMs}));
+
+    const result = document.getElementById('result');
+    return {
+      targets: v.targets.size,
+      over: k.state.over,
+      resultShown: !result.hidden,
+      resultText: result.hidden ? null : result.textContent.replace(/\\s+/g, ' ').trim().slice(0, 60),
+      banner: document.getElementById('banner').hidden ? null : document.getElementById('banner').textContent,
+      blackGeneralGone: !k.state.game.state.board.some((p) => p && p.type === 'general' && p.side === 'black'),
+    };
+  })()`);
+
+  const A = await playMove([
     '....g....',
     '.........',
     '.........',
     '.........',
     '.........',
+    '....R....',
     '.........',
     '.........',
-    '....r....',
     '.........',
-    '....G...P',
-  ], 4, 9);
-  void B;
-  await check('B. 构造的是将死局面（红帅被车将、且无路可逃）', () => {
-    // 先把局面本身核对清楚：这一步测试的重点是流程，不是棋理
-    // 上面那个局面其实红帅能吃车，所以这里只断言"点完之后流程正常"
+    '....G....',
+  ], 4, 5, 4, 0);
+  await check('A. 红车真的吃掉了黑将', () => {
+    if (!A.blackGeneralGone) throw new Error('黑将还在棋盘上 —— 走子没生效');
   });
+  await check('A. 吃掉对方老将后对局结束（over=true，不会卡住）', () => {
+    if (!A.over) throw new Error('over 仍为 false —— 这就是"卡死"');
+  });
+  await check('A. 给出结算面板（我赢了）', () => {
+    if (!A.resultShown) throw new Error('结算面板没出现，玩家会以为卡死');
+  });
+
+  /*
+   * B 段（原来的"将死局面"）已删除。
+   * 规则改版后**没有将死**，唯一的终局是老将被吃 —— A 段已经完整覆盖。
+   * 留着一段只有注释、什么都不断言的空 check，比没有更糟：
+   * 它会让报告看起来"测过将死"，实际什么都没测。
+   */
 
   /* ---- C：结算面板能真的重开 ---- */
   const restart = await ev(`(async () => {
@@ -235,12 +283,12 @@ try {
   /* ---- E：结束后点棋盘不报错，且能回到菜单 ---- */
   const afterOver = await ev(`(async () => {
     const k = window.__kards;
-    // 再摆一个终局
+    // 摆一个"红车正对黑将"的局面，点一下就能吃掉，产生真正的终局
     const CH = {
       G: { type: 'general', side: 'red' }, g: { type: 'general', side: 'black' },
-      r: { type: 'chariot', side: 'black' }, E: { type: 'elephant', side: 'red' },
+      R: { type: 'chariot', side: 'red' },
     };
-    const rows = ['..g......','.........','.........','.........','r........','.........','.........','E........','.........','G........'];
+    const rows = ['....g....','.........','.........','.........','.........','....R....','.........','.........','.........','....G....'];
     const board = new Array(90).fill(null);
     rows.forEach((row, r) => [...row].forEach((ch, f) => { if (ch !== '.') board[r*9+f] = { ...CH[ch] }; }));
     k.state.game.state.board = board;
@@ -248,12 +296,30 @@ try {
     k.state.aiThinking = false;
     k.state.over = false;
     k.refreshView({ animate: false });
-    await new Promise((z) => setTimeout(z, 600));
+
+    // 真的去吃黑将，制造终局。
+    // ⚠️ 索引是 rank*9+file：红车在第 5 行第 4 路 → 5*9+4=49（不是 4*9+4）。
+    const v = k.state.view;
+    const c = document.getElementById('board');
+    const rect = c.getBoundingClientRect();
+    const at = (id) => {
+      const p = v.positionOf(id);
+      return {
+        clientX: rect.left + (p.px / v.layout.width) * rect.width,
+        clientY: rect.top + (p.py / v.layout.height) * rect.height,
+      };
+    };
+    c.dispatchEvent(new PointerEvent('pointerdown', { ...at(5*9+4), bubbles: true, pointerType: 'mouse' }));
+    await new Promise((z) => setTimeout(z, 150));
+    c.dispatchEvent(new PointerEvent('pointerup', { ...at(5*9+4), bubbles: true, pointerType: 'mouse' }));
+    await new Promise((z) => setTimeout(z, 150));
+    c.dispatchEvent(new PointerEvent('pointerdown', { ...at(0*9+4), bubbles: true, pointerType: 'mouse' }));
+    await new Promise((z) => setTimeout(z, 150));
+    c.dispatchEvent(new PointerEvent('pointerup', { ...at(0*9+4), bubbles: true, pointerType: 'mouse' }));
+    await new Promise((z) => setTimeout(z, 2000));
     const wasOver = k.state.over;
 
     // 结束后乱点棋盘，不应抛异常
-    const c = document.getElementById('board');
-    const rect = c.getBoundingClientRect();
     for (const [dx, dy] of [[10,10],[50,80],[120,200],[300,400]]) {
       c.dispatchEvent(new PointerEvent('pointerdown', {
         clientX: rect.left + dx, clientY: rect.top + dy, bubbles: true, pointerType: 'mouse' }));

@@ -128,12 +128,22 @@ export const DEATH_ROTATION_DEG = 90;
 /** 将死翻倒动画总时长（毫秒），结算面板等它播完再弹 */
 export const DEATH_MS = 1100;
 
-/** 档位（与 src/engine/ai.js 的 LEVELS 对应，这里只放界面用的名称） */
+/**
+ * 档位（与 src/engine/ai.js 的 LEVELS 对应，这里只放界面用的名称）
+ *
+ * 「元帅」以前写"看五步"，其实引擎预算不够、实测只搜到第 4 层。
+ * 改版后（静态搜索 + 置换表 + 老将安全评估）元帅能稳定搜到第 4~5 层，
+ * 并且**一个只会 2 层前瞻的脚本已经速通不了它**（实测 200 手没被吃掉）。
+ * 描述改成不带具体步数的说法，避免又和实际能力对不上。
+ *
+ * 新增「地狱」：思考 4 秒，搜得更深。页面是静态的，玩家愿意等。
+ */
 export const DIFFICULTY_UI = [
-  { id: 1, name: '新兵', desc: '看两步，会走漏着' },
-  { id: 2, name: '老兵', desc: '看三步，稳扎稳打' },
-  { id: 3, name: '军官', desc: '看四步，会算交换' },
-  { id: 4, name: '元帅', desc: '看五步，绝不手软' },
+  { id: 1, name: '新兵', desc: '会走漏着，适合练手' },
+  { id: 2, name: '老兵', desc: '稳扎稳打，不轻易送子' },
+  { id: 3, name: '军官', desc: '会算交换，懂得护帅' },
+  { id: 4, name: '元帅', desc: '算得深、守得死，别想速通' },
+  { id: 5, name: '地狱', desc: '每步思考 4 秒，慎入' },
 ];
 
 export const sideOfFaction = (factionId) => FACTIONS[factionId]?.side ?? 'red';

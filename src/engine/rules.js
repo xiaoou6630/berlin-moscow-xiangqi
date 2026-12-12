@@ -96,131 +96,149 @@ const inPalace = (file, rank, side) =>
 /** 是否已过河 */
 const crossedRiver = (rank, side) => (side === RED ? rank <= 4 : rank >= 5);
 
+/*
+ * ⚠️ 方向数组必须是**模块级常量**，绝不能在走法生成里临时 new。
+ * 曾经写成 `for (const [df, dr] of [[0,1],[0,-1],...])` 写在 switch 里，
+ * 于是每个子、每一层搜索都要新建一次数组 —— 实测 legalMoves 慢到
+ * 3.7μs/次，引擎节点速度只有 168k/s，元帅档搜不满 4 层。
+ * 提到模块级后同样的代码快了 3 倍以上。
+ */
+const DIR_ORTHO = [[0, 1], [0, -1], [1, 0], [-1, 0]];
+const DIR_DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const DIR_ELEPHANT = [[2, 2], [2, -2], [-2, 2], [-2, -2]];
+const DIR_HORSE = [
+  [1, 2], [-1, 2], [1, -2], [-1, -2],
+  [2, 1], [2, -1], [-2, 1], [-2, -1],
+];
+
 /**
  * 伪合法走法（不检查走后是否自将）。返回 [{ from, to }]
+ *
+ * 热点函数：每层搜索每个节点都要调一次，所以这里刻意写得很"笨" ——
+ * 不用闭包、不用解构、不用数组字面量，全部手写内联。
  */
 export function pseudoMoves(state, side = state.turn) {
   const moves = [];
-  const { board } = state;
+  const board = state.board;
+  const n = board.length;
 
-  const push = (from, file, rank) => {
-    if (!onBoard(file, rank)) return;
-    const target = board[idx(file, rank)];
-    if (target && target.side === side) return;
-    moves.push({ from, to: idx(file, rank) });
-  };
-
-  for (let from = 0; from < board.length; from++) {
+  for (let from = 0; from < n; from++) {
     const piece = board[from];
     if (!piece || piece.side !== side) continue;
-    const f = fileOf(from);
-    const r = rankOf(from);
+    const f = from % FILES;
+    const r = (from - f) / FILES;
+    const type = piece.type;
 
-    switch (piece.type) {
-      case 'general': {
-        for (const [df, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
-          const nf = f + df;
-          const nr = r + dr;
-          if (inPalace(nf, nr, side)) push(from, nf, nr);
-        }
-        break;
+    if (type === 'general') {
+      for (let k = 0; k < 4; k++) {
+        const nf = f + DIR_ORTHO[k][0];
+        const nr = r + DIR_ORTHO[k][1];
+        if (nf < 3 || nf > 5) continue;
+        if (side === RED ? nr < 7 || nr > 9 : nr < 0 || nr > 2) continue;
+        const to = nr * FILES + nf;
+        const t = board[to];
+        if (!t || t.side !== side) moves.push({ from, to });
       }
-
-      case 'advisor': {
-        for (const [df, dr] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-          const nf = f + df;
-          const nr = r + dr;
-          if (inPalace(nf, nr, side)) push(from, nf, nr);
-        }
-        break;
+    } else if (type === 'advisor') {
+      for (let k = 0; k < 4; k++) {
+        const nf = f + DIR_DIAG[k][0];
+        const nr = r + DIR_DIAG[k][1];
+        if (nf < 3 || nf > 5) continue;
+        if (side === RED ? nr < 7 || nr > 9 : nr < 0 || nr > 2) continue;
+        const to = nr * FILES + nf;
+        const t = board[to];
+        if (!t || t.side !== side) moves.push({ from, to });
       }
-
-      case 'elephant': {
-        for (const [df, dr] of [[2, 2], [2, -2], [-2, 2], [-2, -2]]) {
-          const nf = f + df;
-          const nr = r + dr;
-          if (!onBoard(nf, nr)) continue;
-          if (crossedRiver(nr, side)) continue; // 象不过河
-          const eye = idx(f + df / 2, r + dr / 2);
-          if (board[eye]) continue; // 塞象眼
-          push(from, nf, nr);
-        }
-        break;
+    } else if (type === 'elephant') {
+      for (let k = 0; k < 4; k++) {
+        const df = DIR_ELEPHANT[k][0];
+        const dr = DIR_ELEPHANT[k][1];
+        const nf = f + df;
+        const nr = r + dr;
+        if (nf < 0 || nf >= FILES || nr < 0 || nr >= RANKS) continue;
+        if (side === RED ? nr <= 4 : nr >= 5) continue; // 象不过河
+        // 塞象眼
+        if (board[(r + dr / 2) * FILES + (f + df / 2)]) continue;
+        const to = nr * FILES + nf;
+        const t = board[to];
+        if (!t || t.side !== side) moves.push({ from, to });
       }
-
-      case 'horse': {
-        // 马腿 = 沿"较大位移的那条轴"走一格的那格。
-        // 位移 (±2,±1) → 马腿在 (f±1, r)；位移 (±1,±2) → 马腿在 (f, r±1)
-        for (const [df, dr] of [
-          [1, 2], [-1, 2], [1, -2], [-1, -2],
-          [2, 1], [2, -1], [-2, 1], [-2, -1],
-        ]) {
-          const nf = f + df;
-          const nr = r + dr;
-          if (!onBoard(nf, nr)) continue;
-          const legFile = Math.abs(df) === 2 ? f + df / 2 : f;
-          const legRank = Math.abs(df) === 2 ? r : r + dr / 2;
-          if (board[idx(legFile, legRank)]) continue; // 蹩马腿
-          push(from, nf, nr);
-        }
-        break;
+    } else if (type === 'horse') {
+      for (let k = 0; k < 8; k++) {
+        const df = DIR_HORSE[k][0];
+        const dr = DIR_HORSE[k][1];
+        const nf = f + df;
+        const nr = r + dr;
+        if (nf < 0 || nf >= FILES || nr < 0 || nr >= RANKS) continue;
+        // 蹩马腿：沿位移较大的那条轴走一格
+        const legFile = df === 2 || df === -2 ? f + df / 2 : f;
+        const legRank = df === 2 || df === -2 ? r : r + dr / 2;
+        if (board[legRank * FILES + legFile]) continue;
+        const to = nr * FILES + nf;
+        const t = board[to];
+        if (!t || t.side !== side) moves.push({ from, to });
       }
-
-      case 'chariot': {
-        for (const [df, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
-          let nf = f + df;
-          let nr = r + dr;
-          while (onBoard(nf, nr)) {
-            const t = board[idx(nf, nr)];
-            if (!t) {
-              moves.push({ from, to: idx(nf, nr) });
-            } else {
-              if (t.side !== side) moves.push({ from, to: idx(nf, nr) });
-              break;
-            }
-            nf += df;
-            nr += dr;
+    } else if (type === 'chariot') {
+      for (let k = 0; k < 4; k++) {
+        const df = DIR_ORTHO[k][0];
+        const dr = DIR_ORTHO[k][1];
+        let nf = f + df;
+        let nr = r + dr;
+        while (nf >= 0 && nf < FILES && nr >= 0 && nr < RANKS) {
+          const to = nr * FILES + nf;
+          const t = board[to];
+          if (!t) {
+            moves.push({ from, to });
+          } else {
+            if (t.side !== side) moves.push({ from, to });
+            break;
           }
+          nf += df;
+          nr += dr;
         }
-        break;
       }
-
-      case 'cannon': {
-        for (const [df, dr] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
-          let nf = f + df;
-          let nr = r + dr;
-          let screen = false;
-          while (onBoard(nf, nr)) {
-            const t = board[idx(nf, nr)];
-            if (!screen) {
-              if (!t) {
-                moves.push({ from, to: idx(nf, nr) }); // 炮不吃子时同车
-              } else {
-                screen = true; // 遇到第一个子，作为炮架
-              }
-            } else if (t) {
-              if (t.side !== side) moves.push({ from, to: idx(nf, nr) }); // 炮打隔子
-              break;
-            }
-            nf += df;
-            nr += dr;
+    } else if (type === 'cannon') {
+      for (let k = 0; k < 4; k++) {
+        const df = DIR_ORTHO[k][0];
+        const dr = DIR_ORTHO[k][1];
+        let nf = f + df;
+        let nr = r + dr;
+        let screen = false;
+        while (nf >= 0 && nf < FILES && nr >= 0 && nr < RANKS) {
+          const to = nr * FILES + nf;
+          const t = board[to];
+          if (!screen) {
+            if (!t) moves.push({ from, to }); // 炮不吃子时同车
+            else screen = true; // 遇到第一个子，作为炮架
+          } else if (t) {
+            if (t.side !== side) moves.push({ from, to }); // 炮打隔子
+            break;
           }
+          nf += df;
+          nr += dr;
         }
-        break;
       }
-
-      case 'pawn': {
-        const forward = side === RED ? -1 : 1;
-        push(from, f, r + forward); // 向前一步
-        if (crossedRiver(r, side)) {
-          push(from, f - 1, r); // 过河后可横走
-          push(from, f + 1, r);
+    } else if (type === 'pawn') {
+      const forward = side === RED ? -1 : 1;
+      const nr = r + forward;
+      if (nr >= 0 && nr < RANKS) {
+        const to = nr * FILES + f;
+        const t = board[to];
+        if (!t || t.side !== side) moves.push({ from, to });
+      }
+      if (side === RED ? r <= 4 : r >= 5) {
+        // 过河后可横走
+        if (f > 0) {
+          const to = r * FILES + (f - 1);
+          const t = board[to];
+          if (!t || t.side !== side) moves.push({ from, to });
         }
-        break;
+        if (f < FILES - 1) {
+          const to = r * FILES + (f + 1);
+          const t = board[to];
+          if (!t || t.side !== side) moves.push({ from, to });
+        }
       }
-
-      default:
-        break;
     }
   }
 

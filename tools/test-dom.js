@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { FILES, RANKS, FRAME_ASPECT, computeLayout, rotate180, MARGIN_Y } from '../src/geometry.js';
 import { drawBoard } from '../src/board.js';
 import { FACTIONS, SOVIET, GERMANY, CARD_RATIO, CARD_WIDTH_UNITS, DIFFICULTY_UI } from '../public/src/theme.js';
+import { LEVELS } from '../src/engine/ai.js';
 import { normalizeAssetPath, urlsForFactions } from '../public/src/assets.js';
 
 let passed = 0;
@@ -159,9 +160,23 @@ check('苏联的士用"近卫步兵第 272 团"，不再和相共用一张图', 
   assert.equal(new Set(ger).size, ger.length, '德军卡面不应重复');
 });
 
-check('四个档位与引擎 LEVELS 对齐', () => {
-  assert.equal(DIFFICULTY_UI.length, 4);
-  assert.deepEqual(DIFFICULTY_UI.map((l) => l.id), [1, 2, 3, 4]);
+check('界面档位与引擎 LEVELS 一一对齐', () => {
+  /*
+   * ⚠️ 别写死数量。这里以前断言 "length === 4"，加了「地狱」档之后
+   * 就误报了 —— 真正要保证的是**两边一一对应**（数量、id、名称），
+   * 而不是某个具体数字。
+   */
+  assert.equal(DIFFICULTY_UI.length, LEVELS.length, '界面档位数应与引擎档位数一致');
+  assert.deepEqual(
+    DIFFICULTY_UI.map((l) => l.id),
+    LEVELS.map((l) => l.id),
+    '档位 id 必须一一对应',
+  );
+  assert.deepEqual(
+    DIFFICULTY_UI.map((l) => l.name),
+    LEVELS.map((l) => l.name),
+    '档位名称必须一致',
+  );
 });
 
 /* ------------------------------------------------------------------ *

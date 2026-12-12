@@ -1139,7 +1139,17 @@ function applyAndAdvance(from, to, mover, captured, { fromRemote = false } = {})
 
 function scheduleAiMove(delay) {
   state.aiThinking = true;
+  // 高档位要思考好几秒。给个"对方思考中"的提示，否则玩家会以为卡死了。
+  const thinkMs = (LEVELS.find((l) => l.id === state.levelId) ?? LEVELS[1]).timeMs ?? 0;
+  let thinkTimer = 0;
+  if (thinkMs >= 1000) {
+    thinkTimer = setTimeout(() => {
+      if (state.aiThinking && !state.over) flashBanner('对方正在思考…');
+    }, 700);
+  }
+
   setTimeout(() => {
+    clearTimeout(thinkTimer);
     if (!state.game || state.over) {
       state.aiThinking = false;
       return;
