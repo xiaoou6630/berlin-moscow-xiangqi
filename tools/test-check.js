@@ -212,7 +212,16 @@ check('将帅照面仍被识别为"被攻击"（用于提示，不再禁止走�
 });
 
 /* ---------- 6. AI 在新规则下仍能正常出招 ---------- */
-check('AI 能一步吃掉对方的帅（四档都会）', () => {
+check('AI 能一步吃掉对方的帅（不会放水的档位）', () => {
+  /*
+   * ⚠️ 这里以前断言「四档都会吃帅」，但低档位是**故意放水**的：
+   *   LEVELS[0]（新兵）random = 0.35，35% 概率随便走一步。
+   * 所以"新兵有时不吃帅"不是 bug，是设计。原来的断言有 35% 概率误报，
+   * 只是以前一直没撞上而已。
+   *
+   * 现在只断言**不放水**的档位（random === 0），并且每个档位重复 5 次，
+   * 确保不是偶然走对。
+   */
   const s = build([
     '....g....',
     '.........',
@@ -225,10 +234,22 @@ check('AI 能一步吃掉对方的帅（四档都会）', () => {
     '.........',
     '....G....',
   ], BLACK);
-  for (const lv of [1, 2, 3, 4]) {
-    const mv = chooseMove(s, lv);
-    assert.ok(mv, `档位 ${lv} 返回 null`);
-    assert.equal(mv.to, sq(4, 9), `档位 ${lv} 应吃掉红帅，实际 ${pairs([mv])}`);
+  const noRandom = [3, 4]; // random 为 0 的档位
+  for (const lv of noRandom) {
+    for (let i = 0; i < 5; i++) {
+      const mv = chooseMove(s, lv);
+      assert.ok(mv, `档位 ${lv} 返回 null`);
+      assert.equal(mv.to, sq(4, 9), `档位 ${lv} 第 ${i + 1} 次应吃掉红帅，实际 ${pairs([mv])}`);
+    }
+  }
+  // 低档位只要**大多时候**会吃就行（放水是故意的）
+  for (const lv of [1, 2]) {
+    let ate = 0;
+    for (let i = 0; i < 20; i++) {
+      const mv = chooseMove(s, lv);
+      if (mv.to === sq(4, 9)) ate++;
+    }
+    assert.ok(ate >= 10, `档位 ${lv} 20 次里只吃了 ${ate} 次，放水太狠`);
   }
 });
 

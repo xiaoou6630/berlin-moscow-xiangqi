@@ -32,6 +32,7 @@ import {
   RED,
   RANKS,
   fileOf,
+  findGeneralIndex,
   idx,
   legalMoves,
   rankOf,
@@ -218,23 +219,117 @@ function generalSafety(board, side) {
 }
 
 /* ------------------------------------------------------------------ *
+ * 进攻压力（"会不会主动进攻"就靠这一项）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 各子力参与进攻的权重。
+ * 士/象/将不参与（它们过不了河、也出不了九宫），所以不列。
+ */
+const PRESSURE = {
+  chariot: 62,
+  cannon: 46,
+  horse: 46,
+  pawn: 26,
+};
+
+/** 正在"将军"的额外分：对方必须应，这是最硬的先手 */
+const CHECK_PRESSURE = 220;
+
+/**
+ * side 方对**对方九宫**的压迫程度。
+ *
+ * ⚠️ 这一项是后加的，原因很具体：
+ * 之前的评估只有"子力 + 一点点位置"，**完全没有"怎么赢"的信息**。
+ * 结果就是玩家反馈的那种体验 —— 你子力全送光了，AI 已经领先 5000 分，
+ * 但它照样在那儿慢慢挪炮发展子力，**不会主动压上**。
+ * 因为它算不出"更靠近你的老将"有什么价值，分已经够高了，怎么走都一样。
+ *
+ * 这里做三件事：
+ *   1. **子力压过河**：越靠近对方老将，压迫分越高（按曼哈顿距离线性衰减）
+ *   2. **控制对方九宫**：车炮马进入对方半场、逼近九宫时额外加权
+ *   3. **正在将军**：直接给一笔大分（对方必须应，等于白得一步先手）
+ *
+ * 性能：O(90) 的纯算术，只有最后 1 次 attackedBy。
+ */
+function attackPressure(board, side) {
+  const enemy = opp(side);
+  const g = findGeneralIndex(board, enemy);
+  if (g < 0) return 0; // 对方老将已经没了，没什么好压的
+
+  const gf = fileOf(g);
+  const gr = rankOf(g);
+  let pressure = 0;
+
+  for (let i = 0; i < BOARD_SIZE; i++) {
+    const p = board[i];
+    if (!p || p.side !== side) continue;
+    const w = PRESSURE[p.type];
+    if (!w) continue; // 士/象/将不参与进攻
+
+    const f = fileOf(i);
+    const r = rankOf(i);
+    const dist = Math.abs(f - gf) + Math.abs(r - gr);
+    if (dist > 6) continue; // 太远，够不成威胁，别浪费分
+
+    // 距离越近压迫越大（dist=0 满额，dist=6 只剩 1/7）
+    pressure += (w * (7 - dist)) / 7;
+
+    // 已过河：能真的打到对方半场了，额外加权
+    const crossed = side === RED ? r <= 4 : r >= 5;
+    if (crossed) pressure += w * 0.5;
+  }
+
+  // 正在将军：对方非应不可
+  if (attackedBy(board, g, side)) pressure += CHECK_PRESSURE;
+
+  return pressure;
+}
+
+/* ------------------------------------------------------------------ *
  * 局面评估
  * ------------------------------------------------------------------ */
 
 /** 从走子方视角评估局面（正数 = 走子方占优） */
 export function evaluate(state, side) {
   let score = 0;
+  let myMaterial = 0;
+  let oppMaterial = 0;
   const board = state.board;
+  const enemy = opp(side);
+
   for (let i = 0; i < BOARD_SIZE; i++) {
     const p = board[i];
     if (!p) continue;
     const v = VALUE[p.type] + positional(p, fileOf(i), rankOf(i));
-    score += p.side === side ? v : -v;
+    if (p.side === side) {
+      score += v;
+      myMaterial += VALUE[p.type];
+    } else {
+      score -= v;
+      oppMaterial += VALUE[p.type];
+    }
   }
 
   // 双方老将安全（相对分）
   score += generalSafety(board, side);
-  score -= generalSafety(board, opp(side));
+  score -= generalSafety(board, enemy);
+
+  /*
+   * 进攻倾向：**只在子力领先时才积极压上**。
+   *
+   * 这是刻意的取舍。如果无条件奖励进攻，引擎会在均势时也乱冲，
+   * 白白送子 —— 那就退回到"能被速通"的老毛病了。
+   * 用子力差做系数，效果正好是玩家想要的那种"看对手不行就下狠手"：
+   *   - 均势（差 0）      → 系数 0.6，正常经营，不乱冲
+   *   - 领先一车（900）   → 系数 1.6，全力压上
+   *   - 落后（差 < 0）    → 系数 0.6，先稳住别浪
+   */
+  const edge = myMaterial - oppMaterial;
+  const aggression = Math.max(0, Math.min(1, edge / 900));
+  const weight = 0.6 + aggression;
+
+  score += (attackPressure(board, side) - attackPressure(board, enemy)) * weight;
 
   return score;
 }
